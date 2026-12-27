@@ -1,13 +1,65 @@
-# Task Manager REST API
+<div align="center">
 
-[![CI](https://github.com/1001adrian/task-api/actions/workflows/ci.yml/badge.svg)](https://github.com/1001adrian/task-api/actions/workflows/ci.yml)
+# 📋 Task API
 
-> **About this project:** This is a teaching/study project created in December 2026
-> as portfolio material. It is based on topics commonly taught in Brazilian
-> programming courses and on subjects I teach (web programming, REST APIs,
-> relational databases and C# for beginners). It is not production software,
-> has no clients, and was not developed over months. Every evolution described
-> below also happened in December 2026, as study exercises.
+### A REST API built like it matters — correct HTTP, a real domain model, zero dependencies.
+
+[![CI](https://github.com/1001adrian/task-api/actions/workflows/ci.yml/badge.svg)](https://github.com/1001adrian/task-api/actions/workflows/ci.yml) ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white) ![93 tests](https://img.shields.io/badge/tests-93%20passing-brightgreen) ![Zero dependencies](https://img.shields.io/badge/dependencies-none%20(stdlib%20only)-blue) ![DDD + Object Calisthenics](https://img.shields.io/badge/design-DDD%20%2B%20Object%20Calisthenics-purple)
+
+</div>
+
+Most "todo list APIs" are a dict and a prayer. This one is a small system
+engineered end to end: **proper status codes, a consistent error body,
+pagination, filtering, search and sorting** on the outside; a **Domain-Driven
+Design** core — aggregate root, value objects, repository port, application
+service — on the inside; and **93 tests** (unit, HTTP adapter and real-server
+integration) standing guard over all of it. The entire thing runs on the
+Python standard library: no framework, no installs, nothing between you and
+the design.
+
+**✨ Highlights**
+
+- 🌐 **HTTP done right** — `201` + `Location` on create, `204` on delete,
+  `HEAD`/`OPTIONS`, validated payloads, duplicate JSON fields rejected
+- 🧱 **DDD in layers** — domain, application and infrastructure kept apart,
+  with Object Calisthenics shaping every class
+- 💾 **Optional persistence** — in-memory by default, atomic JSON file writes
+  when you ask for them; a corrupt file stops startup instead of losing data
+- ✅ **93 tests, CI on every push** — including integration tests against a
+  real server on an ephemeral port
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart TD
+    Client["HTTP client"] --> Adapter["Interface — app.py<br/>TaskRouter · TaskRequestHandler"]
+    Adapter --> App["Application — application.py<br/>TaskApplicationService · commands & queries"]
+    App --> Domain["Domain — domain.py<br/>TaskList aggregate · Task · value objects"]
+    App --> Port["Port — TaskListRepository"]
+    Port --> Infra["Infrastructure — infrastructure.py<br/>in-memory · atomic JSON file"]
+```
+
+Dependencies point inward: the domain knows nothing about HTTP or files, and
+persistence is swappable behind the repository port.
+
+## ⚡ Try it in 30 seconds
+
+```bash
+python3 app.py
+curl -X POST http://127.0.0.1:8000/tasks -H 'Content-Type: application/json' -d '{"title": "Study REST"}'
+curl http://127.0.0.1:8000/tasks
+python3 -m unittest discover -v
+```
+
+> **📌 About this project — proudly, and honestly.** Built in **December
+> 2026** as a teaching/study project and portfolio piece, drawing on subjects
+> I teach (web programming, REST APIs, relational databases, C# for
+> beginners). It is not production software, has no clients, and was not
+> developed over months — every evolution below happened in that same month,
+> as study exercises. The point is the engineering on display: read the code
+> and judge the design, the tests and the trade-offs for yourself.
+
+---
 
 ## What it demonstrates
 
