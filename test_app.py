@@ -196,6 +196,15 @@ class TestTaskRouter(unittest.TestCase):
         handler = send(router.put_response(TaskIdentifier(99), {"title": "  "}))
         self.assertEqual(status_code_of(handler), 404)
 
+    def test_responses_carry_security_headers(self):
+        router = create_router()
+        handler = send(router.get_response(RequestPath.from_raw_path("/health")))
+        self.assertEqual(header_of(handler, "X-Content-Type-Options"), "nosniff")
+        self.assertEqual(header_of(handler, "X-Frame-Options"), "DENY")
+        self.assertEqual(header_of(handler, "Referrer-Policy"), "no-referrer")
+        self.assertIn("frame-ancestors 'none'", header_of(handler, "Content-Security-Policy"))
+        self.assertEqual(header_of(handler, "Cache-Control"), "no-store")
+
     def test_delete_task_returns_no_content(self):
         router = create_router()
         create_task(router)

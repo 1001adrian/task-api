@@ -86,11 +86,21 @@ class ResponseBody:
     def send_through(self, handler, headers, include_body):
         body = self._body_bytes()
         handler.send_response(self._status_code)
+        self._write_security_headers(handler)
         self._write_content_type(handler)
         headers.write_to(handler)
         handler.send_header("Content-Length", str(len(body)))
         handler.end_headers()
         self._write_body(handler, body, include_body)
+
+    def _write_security_headers(self, handler):
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        handler.send_header("X-Frame-Options", "DENY")
+        handler.send_header("Referrer-Policy", "no-referrer")
+        handler.send_header(
+            "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"
+        )
+        handler.send_header("Cache-Control", "no-store")
 
     def _body_bytes(self):
         if self._payload is None:
