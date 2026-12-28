@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -693,10 +694,8 @@ class TaskRequestHandler(BaseHTTPRequestHandler):
         self._respond_safely(ApiErrors.internal_error())
 
     def _respond_safely(self, response):
-        try:
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             self._respond(response)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
 
     def _respond(self, response, include_body=True):
         self._response_started = True

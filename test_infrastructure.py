@@ -120,9 +120,9 @@ class TestJsonFileTaskListRepository(unittest.TestCase):
     def test_failed_save_keeps_previous_file_content(self):
         repository = JsonFileTaskListRepository(str(self.data_file))
         repository.save(task_list_with("Stored"))
-        with mock.patch("infrastructure.os.replace", side_effect=OSError("disk full")):
-            with self.assertRaises(RepositoryError):
-                repository.save(task_list_with("Replacement"))
+        patcher = mock.patch("infrastructure.os.replace", side_effect=OSError("disk full"))
+        with patcher, self.assertRaises(RepositoryError):
+            repository.save(task_list_with("Replacement"))
         loaded = repository.load()
         self.assertEqual(loaded.find_task(TaskIdentifier(1))["title"], "Stored")
 

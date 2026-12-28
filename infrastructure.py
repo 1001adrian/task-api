@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import json
 import os
@@ -173,10 +174,8 @@ class AtomicJsonFileWriter:
             ) from error
 
     def _remove_quietly(self, path):
-        try:
+        with contextlib.suppress(OSError):
             path.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 class JsonSnapshotFile:
