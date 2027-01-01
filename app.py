@@ -25,6 +25,7 @@ from domain import (
     TaskIdentifier,
     TaskListQuery,
     TaskOrdering,
+    is_unsafe_character,
 )
 from infrastructure import (
     InMemoryTaskListRepository,
@@ -35,6 +36,17 @@ from infrastructure import (
 APPLICATION_VERSION = "2.0.0"
 MAXIMUM_BODY_BYTES = 65536
 MAXIMUM_DRAIN_BYTES = 1048576
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+def is_ascii_digit_text(value):
+    return bool(value) and all("0" <= character <= "9" for character in value)
+
+
+def sanitized_name(name):
+    return "".join(
+        "\ufffd" if is_unsafe_character(character) else character for character in name
+    )
 
 
 class RequestValidationError(ValueError):
@@ -190,6 +202,10 @@ class ApiErrors:
         return ApiResponse.error(415, "unsupported_media_type", message)
 
     @classmethod
+    def forbidden(cls):
+        return ApiResponse.error(403, "forbidden", "forbidden")
+
+    @classmethod
     def internal_error(cls):
         return ApiResponse.error(500, "internal_error", "internal server error")
 
@@ -220,12 +236,14 @@ class QueryParameterSet:
 
     def _validate_name(self, name, allowed_parameters):
         if name not in allowed_parameters:
-            message = f"unknown query parameter: {name}"
-            raise RequestValidationError(message, {"parameter": name})
+            safe_name = sanitized_name(name)
+            message = f"unknown query parameter: {safe_name}"
+            raise RequestValidationError(message, {"parameter": safe_name})
         values = self._parameters[name]
         if len(values) > 1:
-            message = f"query parameter must not be repeated: {name}"
-            raise RequestValidationError(message, {"parameter": name})
+            safe_name = sanitized_name(name)
+            message = f"query parameter must not be repeated: {safe_name}"
+            raise RequestValidationError(message, {"parameter": safe_name})
 
 
 class QueryValueParser:
@@ -250,7 +268,7 @@ class QueryValueParser:
         value = self.single_value(name)
         if value is None:
             return default_value
-        if not value.isdigit() or len(value) > 10:
+        if not is_ascii_digit_text(value) or len(value) > 10:
             message = f"{name} must be an integer"
             raise RequestValidationError(message, {"parameter": name})
         integer_value = int(value)
@@ -381,7 +399,10 @@ class TaskPayload:
 
     def _validate_field_name(self, name):
         if name not in self.ALLOWED_FIELDS:
-            raise RequestValidationError(f"unknown field: {name}", {"field": name})
+            safe_name = sanitized_name(name)
+            raise RequestValidationError(
+                f"unknown field: {safe_name}", {"field": safe_name}
+            )
 
     def _field_value(self, name):
         payload = self._payload
@@ -494,31 +515,40 @@ class BodyDiscarder:
         self._input_stream = input_stream
 
     def discard(self):
+        if self._headers.get("Transfer-Encoding") is not None:
+            return False
         content_length = self._content_length()
         if content_length is None:
-            return self._headers.get("Transfer-Encoding") is None
+            return self._headers.get("Content-Length") is None
         if content_length == 0:
             return True
-        bytes_to_drain = min(content_length, MAXIMUM_DRAIN_BYTES)
+        if content_length > MAXIMUM_DRAIN_BYTES:
+            return False
         input_stream = self._input_stream
-        input_stream.read(bytes_to_drain)
-        return content_length <= MAXIMUM_DRAIN_BYTES
+        input_stream.read(content_length)
+        return True
 
     def _content_length(self):
         headers = self._headers
         value = headers.get("Content-Length")
         if value is None:
             return None
-        if not value.isdigit():
+        if not is_ascii_digit_text(value):
             return None
-        return int(value)
+        normalized_value = value.lstrip("0") or "0"
+        if len(normalized_value) > 10:
+            return MAXIMUM_DRAIN_BYTES + 1
+        return int(normalized_value)
 
 
 def reject_duplicate_fields(pairs):
     payload = {}
     for name, value in pairs:
         if name in payload:
-            raise RequestValidationError(f"duplicate field: {name}", {"field": name})
+            safe_name = sanitized_name(name)
+            raise RequestValidationError(
+                f"duplicate field: {safe_name}", {"field": safe_name}
+            )
         payload[name] = value
     return payload
 
@@ -555,7 +585,7 @@ class JsonBodyParser:
             return json.loads(raw_body, object_pairs_hook=reject_duplicate_fields)
         except RequestValidationError as error:
             raise RequestBodyError(ApiErrors.bad_request(error), True) from error
-        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as error:
             response = ApiErrors.malformed_json("request body is not valid JSON")
             raise RequestBodyError(response, True) from error
 
@@ -582,10 +612,13 @@ class JsonBodyReader:
         if value is None:
             message = "Content-Length header is required"
             raise RequestBodyError(ApiErrors.length_required(message), False)
-        if not value.isdigit():
+        if not is_ascii_digit_text(value):
             error = RequestValidationError("Content-Length must be a non-negative integer")
             raise RequestBodyError(ApiErrors.bad_request(error), False)
-        content_length = int(value)
+        normalized_value = value.lstrip("0") or "0"
+        if len(normalized_value) > 10:
+            raise RequestBodyError(ApiErrors.payload_too_large(), False)
+        content_length = int(normalized_value)
         if content_length > MAXIMUM_BODY_BYTES:
             discarder = BodyDiscarder(self._headers, self._input_stream)
             body_consumed = discarder.discard()
@@ -606,6 +639,7 @@ class TaskRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "TaskApi/2.0"
     sys_version = ""
+    timeout = 30
 
     def do_GET(self):
         self._handle("GET")
@@ -637,8 +671,10 @@ class TaskRequestHandler(BaseHTTPRequestHandler):
     def send_error(self, code, message=None, explain=None):
         if getattr(self, "_response_started", False):
             return None
+        self.close_connection = True
         error_message = message or "request could not be processed"
         response = ApiResponse.error(code, "http_error", error_message)
+        response = response.with_header("Connection", "close")
         self._respond_safely(response)
 
     def _handle(self, method_name):
@@ -647,13 +683,18 @@ class TaskRequestHandler(BaseHTTPRequestHandler):
             self._dispatch(method_name)
         except RequestBodyError as error:
             self._respond_body_error(error)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except (TimeoutError, ConnectionError):
+            self.close_connection = True
         except Exception:
             traceback.print_exc(file=sys.stderr)
             self._respond_internal_error()
 
     def _dispatch(self, method_name):
+        framing_error = self._framing_error()
+        if framing_error is not None:
+            return self._respond_closing(framing_error)
+        if not self._host_is_allowed():
+            return self._respond_after_discarding(ApiErrors.forbidden())
         request_path = RequestPath.from_raw_path(self.path)
         if not request_path.is_known_route():
             return self._respond_after_discarding(ApiErrors.not_found())
@@ -665,6 +706,36 @@ class TaskRequestHandler(BaseHTTPRequestHandler):
             response = ApiErrors.method_not_allowed(allowed_methods)
             return self._respond_after_discarding(response)
         return self._dispatch_allowed(method_name, request_path)
+
+    def _framing_error(self):
+        content_lengths = self.headers.get_all("Content-Length", [])
+        if len(content_lengths) > 1:
+            error = RequestValidationError("duplicate Content-Length header")
+            return ApiErrors.bad_request(error)
+        if content_lengths and not is_ascii_digit_text(content_lengths[0]):
+            error = RequestValidationError(
+                "Content-Length must be a non-negative integer"
+            )
+            return ApiErrors.bad_request(error)
+        return None
+
+    def _host_is_allowed(self):
+        bound_host = self.server.server_address[0]
+        if bound_host not in LOOPBACK_HOSTS:
+            return True
+        host_header = self.headers.get("Host")
+        if host_header is None:
+            return True
+        hostname = host_header.strip().lower()
+        if hostname.startswith("["):
+            hostname = hostname[1:].split("]", 1)[0]
+            return hostname in LOOPBACK_HOSTS
+        hostname = hostname.split(":", 1)[0].rstrip(".")
+        return hostname in LOOPBACK_HOSTS
+
+    def _respond_closing(self, response):
+        self.close_connection = True
+        return self._respond(response.with_header("Connection", "close"))
 
     def _dispatch_allowed(self, method_name, request_path):
         task_router = self.task_router

@@ -280,6 +280,84 @@ class TestHttpIntegration(unittest.TestCase):
         self.assertEqual(status, 411)
         self.assertEqual(payload["error"]["code"], "length_required")
 
+    def test_surrogate_title_is_rejected_and_list_stays_readable(self):
+        body = b'{"title": "bad\\ud800x"}'
+        status, _, payload = self.running_server.request(
+            "POST", "/tasks", raw_body=body, headers=JSON_HEADERS
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"]["code"], "validation_error")
+        status, _, payload = self.running_server.request("GET", "/tasks")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["pagination"]["total"], 0)
+
+    def test_unknown_field_with_surrogate_gets_a_response(self):
+        body = b'{"\\ud800": 1, "title": "ok"}'
+        status, _, payload = self.running_server.request(
+            "POST", "/tasks", raw_body=body, headers=JSON_HEADERS
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"]["code"], "validation_error")
+
+    def test_deeply_nested_json_is_malformed_not_internal_error(self):
+        body = b'{"title": ' + b"[" * 20000 + b"]" * 20000 + b"}"
+        status, _, payload = self.running_server.request(
+            "POST", "/tasks", raw_body=body, headers=JSON_HEADERS
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"]["code"], "malformed_json")
+
+    def test_non_ascii_digits_are_not_numbers(self):
+        status, _, _ = self.running_server.request("GET", "/tasks/%C2%B2")
+        self.assertEqual(status, 404)
+        status, _, payload = self.running_server.request(
+            "GET", "/tasks?limit=%C2%B2"
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("limit must be an integer", payload["error"]["message"])
+
+    def test_duplicate_content_length_is_rejected_and_connection_closed(self):
+        payload = b'{"title": "ok"}'
+        request = (
+            b"POST /tasks HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: " + str(len(payload)).encode() + b"\r\n"
+            b"Content-Length: 999\r\n"
+            b"\r\n" + payload
+            + b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        )
+        status, body = self.running_server.raw_request(request)
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "validation_error")
+        status, _, listing = self.running_server.request("GET", "/tasks")
+        self.assertEqual(status, 200)
+        self.assertEqual(listing["pagination"]["total"], 0)
+
+    def test_foreign_host_header_is_forbidden_on_loopback(self):
+        status, _, payload = self.running_server.request(
+            "GET", "/tasks", headers={"Host": "attacker.example"}
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(payload["error"]["code"], "forbidden")
+        status, _, _ = self.running_server.request(
+            "GET", "/tasks", headers={"Host": "localhost"}
+        )
+        self.assertEqual(status, 200)
+
+    def test_oversized_content_length_digits_do_not_crash(self):
+        request = (
+            b"POST /tasks HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: " + b"9" * 5000 + b"\r\n"
+            b"Connection: close\r\n"
+            b"\r\n{}"
+        )
+        status, payload = self.running_server.raw_request(request)
+        self.assertEqual(status, 413)
+        self.assertEqual(payload["error"]["code"], "payload_too_large")
+
     def test_concurrent_creates_assign_unique_identifiers(self):
         identifiers = []
         errors = []

@@ -1,5 +1,22 @@
 from abc import ABC, abstractmethod
 
+BIDI_CONTROL_CHARACTERS = frozenset(
+    chr(code) for code in (0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A))
+)
+
+
+def contains_unsafe_character(text):
+    return any(is_unsafe_character(character) for character in text)
+
+
+def is_unsafe_character(character):
+    code = ord(character)
+    if code < 32 or 127 <= code <= 159:
+        return True
+    if 0xD800 <= code <= 0xDFFF:
+        return True
+    return character in BIDI_CONTROL_CHARACTERS
+
 
 class DomainError(ValueError):
     pass
@@ -16,7 +33,7 @@ class TaskTitle:
             raise DomainError("title is required")
         if len(stripped_text) > self.MAXIMUM_LENGTH:
             raise DomainError("title must be at most 200 characters")
-        if self._contains_control_character(stripped_text):
+        if contains_unsafe_character(stripped_text):
             raise DomainError("title must not contain control characters")
         self._text = stripped_text
 
@@ -29,9 +46,6 @@ class TaskTitle:
 
     def write_to(self, payload):
         payload["title"] = self._text
-
-    def _contains_control_character(self, text):
-        return any(ord(character) < 32 or ord(character) == 127 for character in text)
 
     def __eq__(self, other):
         if not isinstance(other, TaskTitle):
@@ -60,6 +74,8 @@ class SearchText:
             raise DomainError("search must not be empty")
         if len(stripped_text) > self.MAXIMUM_LENGTH:
             raise DomainError("search must be at most 200 characters")
+        if contains_unsafe_character(stripped_text):
+            raise DomainError("search must not contain control characters")
         self._text = stripped_text
 
     def is_contained_in(self, text):
@@ -73,16 +89,18 @@ class SearchText:
 
 
 class TaskIdentifier:
+    MAXIMUM_VALUE = 999999999999999999
+
     def __init__(self, value):
         if type(value) is not int:
             raise DomainError("identifier must be a positive integer")
-        if value < 1:
+        if value < 1 or value > self.MAXIMUM_VALUE:
             raise DomainError("identifier must be a positive integer")
         self._value = value
 
     @classmethod
     def from_path_segment(cls, segment):
-        if not segment.isdigit():
+        if not segment or not all("0" <= character <= "9" for character in segment):
             return None
         if len(segment) > 18:
             return None
@@ -467,7 +485,7 @@ class IdentifierSequence:
     def __init__(self, next_value=1):
         if type(next_value) is not int:
             raise DomainError("next_id must be a positive integer")
-        if next_value < 1:
+        if next_value < 1 or next_value > TaskIdentifier.MAXIMUM_VALUE:
             raise DomainError("next_id must be a positive integer")
         self._next_value = next_value
 

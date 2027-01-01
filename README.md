@@ -4,7 +4,7 @@
 
 ### A REST API built like it matters — correct HTTP, a real domain model, zero dependencies.
 
-[![CI](https://github.com/1001adrian/task-api/actions/workflows/ci.yml/badge.svg)](https://github.com/1001adrian/task-api/actions/workflows/ci.yml) ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white) ![93 tests](https://img.shields.io/badge/tests-93%20passing-brightgreen) ![Zero dependencies](https://img.shields.io/badge/dependencies-none%20(stdlib%20only)-blue) ![DDD + Object Calisthenics](https://img.shields.io/badge/design-DDD%20%2B%20Object%20Calisthenics-purple)
+[![CI](https://github.com/1001adrian/task-api/actions/workflows/ci.yml/badge.svg)](https://github.com/1001adrian/task-api/actions/workflows/ci.yml) ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white) ![106 tests](https://img.shields.io/badge/tests-106%20passing-brightgreen) ![Zero dependencies](https://img.shields.io/badge/dependencies-none%20(stdlib%20only)-blue) ![DDD + Object Calisthenics](https://img.shields.io/badge/design-DDD%20%2B%20Object%20Calisthenics-purple)
 
 </div>
 
@@ -12,7 +12,7 @@ Most "todo list APIs" are a dict and a prayer. This one is a small system
 engineered end to end: **proper status codes, a consistent error body,
 pagination, filtering, search and sorting** on the outside; a **Domain-Driven
 Design** core — aggregate root, value objects, repository port, application
-service — on the inside; and **93 tests** (unit, HTTP adapter and real-server
+service — on the inside; and **106 tests** (unit, HTTP adapter and real-server
 integration) standing guard over all of it. The entire thing runs on the
 Python standard library: no framework, no installs, nothing between you and
 the design.
@@ -25,7 +25,7 @@ the design.
   with Object Calisthenics shaping every class
 - 💾 **Optional persistence** — in-memory by default, atomic JSON file writes
   when you ask for them; a corrupt file stops startup instead of losing data
-- ✅ **93 tests, CI on every push** — including integration tests against a
+- ✅ **106 tests, CI on every push** — including integration tests against a
   real server on an ephemeral port
 
 ## 🏗️ Architecture
@@ -73,7 +73,7 @@ python3 -m unittest discover -v
 - **Object Calisthenics**: Jeff Bay's nine design rules, merged with DDD
   (see where they reinforce each other and where a rule was relaxed, below)
 - Optional persistence to a JSON file with atomic writes; in-memory by default
-- 93 tests: domain, application and infrastructure unit tests, HTTP adapter
+- 106 tests: domain, application and infrastructure unit tests, HTTP adapter
   tests, and integration tests that run a real server on an ephemeral port
 
 ## Bounded context and ubiquitous language
@@ -284,6 +284,7 @@ parameter is at fault:
 | --- | --- | --- |
 | `400` | `validation_error` | invalid field, value or query parameter |
 | `400` | `malformed_json` | body is empty, incomplete or not valid JSON |
+| `403` | `forbidden` | non-loopback `Host` header while bound to loopback |
 | `404` | `not_found` | unknown route or missing task |
 | `405` | `method_not_allowed` | known route, wrong method (`Allow` header included) |
 | `411` | `length_required` | missing `Content-Length` or chunked encoding |
@@ -331,6 +332,9 @@ curl -X DELETE http://127.0.0.1:8000/tasks/1
 ## Limitations
 
 - Teaching project: no authentication, authorization, TLS or rate limiting.
+  While bound to loopback (the default), requests with a non-loopback `Host`
+  header are rejected (`403`) as a DNS-rebinding guard; binding another
+  interface with `--host` removes that guard, so only do it on trusted networks.
 - Single process. The JSON repository loads and saves the whole aggregate
   per use case, which is fine at this scale and wrong for large data or
   multiple server instances sharing one file.

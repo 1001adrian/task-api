@@ -55,6 +55,13 @@ class TestValueObjects(unittest.TestCase):
         with self.assertRaises(DomainError):
             TaskTitle("first line\nsecond line")
 
+    def test_title_rejects_bidi_c1_and_surrogate_characters(self):
+        for hostile_title in ("a\u202eb", "a\u0085b", "a\ud800b", "a\u2066b"):
+            with self.assertRaises(DomainError):
+                TaskTitle(hostile_title)
+        legitimate_title = TaskTitle("Estudar APIs \u2014 li\u00e7\u00e3o 1")
+        self.assertEqual(str(legitimate_title), "Estudar APIs \u2014 li\u00e7\u00e3o 1")
+
     def test_titles_with_same_text_are_equal(self):
         self.assertEqual(TaskTitle("Study"), TaskTitle("Study"))
         self.assertEqual(hash(TaskTitle("Study")), hash(TaskTitle("Study")))
@@ -77,6 +84,8 @@ class TestValueObjects(unittest.TestCase):
         self.assertIsNone(TaskIdentifier.from_path_segment("0"))
         self.assertIsNone(TaskIdentifier.from_path_segment("-1"))
         self.assertIsNone(TaskIdentifier.from_path_segment("9" * 40))
+        self.assertIsNone(TaskIdentifier.from_path_segment("\u00b2"))
+        self.assertIsNone(TaskIdentifier.from_path_segment("\u0661"))
 
     def test_completion_status_requires_a_real_boolean(self):
         self.assertTrue(bool(CompletionStatus.from_boolean(True)))
@@ -97,6 +106,8 @@ class TestValueObjects(unittest.TestCase):
             SearchText("  ")
         with self.assertRaises(DomainError):
             SearchText("a" * 201)
+        with self.assertRaises(DomainError):
+            SearchText("a\u202eb")
 
 
 class TestTaskEntity(unittest.TestCase):

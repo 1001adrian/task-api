@@ -117,6 +117,28 @@ class TestJsonFileTaskListRepository(unittest.TestCase):
         with self.assertRaises(RepositoryError):
             JsonFileTaskListRepository(str(self.data_file))
 
+    def test_duplicate_keys_fail_fast_on_open(self):
+        self.write_data_file('{"next_id": 1, "next_id": 999, "tasks": []}')
+        with self.assertRaises(RepositoryError):
+            JsonFileTaskListRepository(str(self.data_file))
+
+    def test_deeply_nested_json_fails_fast_on_open(self):
+        self.write_data_file("[" * 20000 + "]" * 20000)
+        with self.assertRaises(RepositoryError):
+            JsonFileTaskListRepository(str(self.data_file))
+
+    def test_oversized_identifiers_fail_fast_on_open(self):
+        snapshot = {"next_id": 10**30, "tasks": []}
+        self.write_data_file(json.dumps(snapshot))
+        with self.assertRaises(RepositoryError):
+            JsonFileTaskListRepository(str(self.data_file))
+
+    def test_surrogate_title_fails_fast_on_open(self):
+        content = '{"next_id": 2, "tasks": [{"id": 1, "title": "bad\\ud800", "done": false}]}'
+        self.write_data_file(content)
+        with self.assertRaises(RepositoryError):
+            JsonFileTaskListRepository(str(self.data_file))
+
     def test_failed_save_keeps_previous_file_content(self):
         repository = JsonFileTaskListRepository(str(self.data_file))
         repository.save(task_list_with("Stored"))

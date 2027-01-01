@@ -20,6 +20,15 @@ class RepositoryError(Exception):
     pass
 
 
+def reject_duplicate_keys(pairs):
+    snapshot = {}
+    for name, value in pairs:
+        if name in snapshot:
+            raise RepositoryError(f"data file contains a duplicate key: {name}")
+        snapshot[name] = value
+    return snapshot
+
+
 class TaskDictionaryValidator:
     def validate(self, task):
         if not isinstance(task, dict):
@@ -39,7 +48,7 @@ class TaskDictionaryValidator:
         identifier = task["id"]
         if type(identifier) is not int:
             raise RepositoryError("task id in data file must be a positive integer")
-        if identifier < 1:
+        if identifier < 1 or identifier > TaskIdentifier.MAXIMUM_VALUE:
             raise RepositoryError("task id in data file must be a positive integer")
 
     def _validate_title(self, task):
@@ -74,7 +83,7 @@ class TaskSnapshotValidator:
         next_identifier = snapshot["next_id"]
         if type(next_identifier) is not int:
             raise RepositoryError("next_id in data file must be a positive integer")
-        if next_identifier < 1:
+        if next_identifier < 1 or next_identifier > TaskIdentifier.MAXIMUM_VALUE:
             raise RepositoryError("next_id in data file must be a positive integer")
 
     def _validate_tasks(self, snapshot):
@@ -193,8 +202,10 @@ class JsonSnapshotFile:
         except OSError as error:
             raise RepositoryError(f"could not read data file {path}: {error}") from error
         try:
-            return json.loads(text)
-        except ValueError as error:
+            return json.loads(text, object_pairs_hook=reject_duplicate_keys)
+        except RepositoryError:
+            raise
+        except (ValueError, RecursionError) as error:
             raise RepositoryError(
                 f"data file {path} is not valid JSON: {error}"
             ) from error
